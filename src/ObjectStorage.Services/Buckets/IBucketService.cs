@@ -10,5 +10,6 @@ public interface IBucketService
 
     Task<BucketResponse> UpdateAsync(Guid id, UpdateBucketRequest request, CancellationToken cancellationToken);
 
-    Task DeleteAsync(Guid id, CancellationToken cancellationToken);
+    /// <summary>Deletes the bucket; a non-empty one only with <paramref name="force"/>, together with its objects.</summary>
+    Task DeleteAsync(Guid id, bool force, CancellationToken cancellationToken);
 }
