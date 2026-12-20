@@ -34,7 +34,7 @@ public class ObjectsController(IObjectService objects) : ControllerBase
     /// <response code="200">The key existed; a new version was added.</response>
     /// <response code="400">Invalid key or empty file.</response>
     /// <response code="404">No bucket with this id.</response>
-    /// <response code="409">The same key is being uploaded concurrently.</response>
+    /// <response code="409">The upload would exceed the bucket quota (the body has quotaBytes, usedBytes, remainingBytes and attemptedBytes), or the same key is being uploaded concurrently.</response>
     [HttpPut("{**key}")]
     [Consumes("multipart/form-data")]
     [ProducesResponseType<ObjectResponse>(StatusCodes.Status201Created)]

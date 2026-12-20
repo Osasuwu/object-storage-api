@@ -24,9 +24,9 @@ public class BucketsController(IBucketService buckets) : ControllerBase
     public Task<BucketResponse> GetById(Guid id, CancellationToken cancellationToken) =>
         buckets.GetByIdAsync(id, cancellationToken);
 
-    /// <summary>Creates a bucket.</summary>
+    /// <summary>Creates a bucket, optionally with a size quota.</summary>
     /// <response code="201">Created; the Location header points at the new bucket.</response>
-    /// <response code="400">The name is empty, too short or long, has forbidden characters, or is taken.</response>
+    /// <response code="400">The name is empty, too short or long, has forbidden characters, or is taken; or the quota is negative.</response>
     [HttpPost]
     [Consumes("application/json")]
     [ProducesResponseType<BucketResponse>(StatusCodes.Status201Created)]
@@ -37,15 +37,18 @@ public class BucketsController(IBucketService buckets) : ControllerBase
         return CreatedAtRoute(nameof(GetById), new { id = created.Id }, created);
     }
 
-    /// <summary>Renames a bucket.</summary>
+    /// <summary>Renames a bucket and sets or removes its quota.</summary>
+    /// <remarks>Both fields are replaced: a request without <c>quotaBytes</c> removes the quota.</remarks>
     /// <response code="200">The updated bucket.</response>
-    /// <response code="400">The new name is invalid or taken.</response>
+    /// <response code="400">The new name is invalid or taken, or the quota is negative.</response>
     /// <response code="404">No bucket with this id.</response>
+    /// <response code="409">The new quota is below the space the bucket already uses; the body has quotaBytes and usedBytes.</response>
     [HttpPut("{id:guid}")]
     [Consumes("application/json")]
     [ProducesResponseType<BucketResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound, "application/problem+json")]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict, "application/problem+json")]
     public Task<BucketResponse> Update(Guid id, UpdateBucketRequest request, CancellationToken cancellationToken) =>
         buckets.UpdateAsync(id, request, cancellationToken);
 
