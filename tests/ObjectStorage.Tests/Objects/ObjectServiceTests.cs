@@ -36,7 +36,7 @@ public class ObjectServiceTests
         Assert.Equal(4, result.Object.Size);
         Assert.Equal("image/jpeg", result.Object.ContentType);
         var stored = Assert.Single(_objects.Items);
-        Assert.Equal("meow"u8.ToArray(), _files.Files[stored.StoragePath]);
+        Assert.Equal("meow"u8.ToArray(), _files.Files[stored.Versions.Single().StoragePath]);
     }
 
     [Fact]
@@ -45,24 +45,6 @@ public class ObjectServiceTests
         var result = await _service.UploadAsync(_bucket.Id, "blob", Content("x", contentType: null), Ct);
 
         Assert.Equal("application/octet-stream", result.Object.ContentType);
-    }
-
-    [Fact]
-    public async Task Upload_to_existing_key_replaces_content_and_deletes_old_file()
-    {
-        await _service.UploadAsync(_bucket.Id, "a.txt", Content("old"), Ct);
-        var oldPath = _objects.Items.Single().StoragePath;
-        _clock.Now = T0.AddMinutes(5);
-
-        var result = await _service.UploadAsync(_bucket.Id, "a.txt", Content("newer"), Ct);
-
-        Assert.False(result.Created);
-        Assert.Equal(5, result.Object.Size);
-        Assert.Equal(T0, result.Object.CreatedAt);
-        Assert.Equal(T0.AddMinutes(5), result.Object.UpdatedAt);
-        var stored = Assert.Single(_objects.Items);
-        Assert.Equal([stored.StoragePath], _files.Files.Keys);
-        Assert.NotEqual(oldPath, stored.StoragePath);
     }
 
     [Fact]
@@ -123,16 +105,17 @@ public class ObjectServiceTests
     }
 
     [Fact]
-    public async Task Failed_replace_keeps_the_old_file_and_removes_the_new_one()
+    public async Task Failed_new_version_keeps_the_old_file_and_removes_the_new_one()
     {
         await _service.UploadAsync(_bucket.Id, "a.txt", Content("old"), Ct);
-        var oldPath = _objects.Items.Single().StoragePath;
+        var oldPath = _objects.Items.Single().Versions.Single().StoragePath;
         _objects.FailNextWrite = new InvalidOperationException("database is down");
 
         await Assert.ThrowsAsync<InvalidOperationException>(
             () => _service.UploadAsync(_bucket.Id, "a.txt", Content("new"), Ct));
 
         Assert.Equal([oldPath], _files.Files.Keys);
+        Assert.Single(_objects.Items.Single().Versions);
     }
 
     [Fact]
@@ -151,7 +134,7 @@ public class ObjectServiceTests
     {
         await _service.UploadAsync(_bucket.Id, "a.txt", Content("hello", "text/plain"), Ct);
 
-        var download = await _service.DownloadAsync(_bucket.Id, "a.txt", Ct);
+        var download = await _service.DownloadAsync(_bucket.Id, "a.txt", versionId: null, Ct);
 
         using var reader = new StreamReader(download.Content);
         Assert.Equal("hello", await reader.ReadToEndAsync());
@@ -162,7 +145,7 @@ public class ObjectServiceTests
     [Fact]
     public async Task Download_of_missing_key_throws_not_found()
     {
-        await Assert.ThrowsAsync<NotFoundException>(() => _service.DownloadAsync(_bucket.Id, "nope.txt", Ct));
+        await Assert.ThrowsAsync<NotFoundException>(() => _service.DownloadAsync(_bucket.Id, "nope.txt", versionId: null, Ct));
     }
 
     [Fact]
@@ -171,11 +154,11 @@ public class ObjectServiceTests
         await _service.UploadAsync(_bucket.Id, "a.txt", Content("x"), Ct);
         await _service.UploadAsync(_bucket.Id, "b.txt", Content("y"), Ct);
 
-        await _service.DeleteAsync(_bucket.Id, "a.txt", Ct);
+        await _service.DeleteAsync(_bucket.Id, "a.txt", versionId: null, Ct);
 
         var left = Assert.Single(_objects.Items);
         Assert.Equal("b.txt", left.Key);
-        Assert.Equal([left.StoragePath], _files.Files.Keys);
+        Assert.Equal([left.Versions.Single().StoragePath], _files.Files.Keys);
     }
 
     [Fact]

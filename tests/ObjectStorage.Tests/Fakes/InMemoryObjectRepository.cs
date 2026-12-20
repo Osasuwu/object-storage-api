@@ -28,9 +28,23 @@ public class InMemoryObjectRepository : IObjectRepository
         return Task.CompletedTask;
     }
 
-    public Task UpdateAsync(StoredObject storedObject, CancellationToken cancellationToken)
+    // Mirrors the unique (object_id, number) index of the real table.
+    public Task AddVersionAsync(ObjectVersion version, CancellationToken cancellationToken)
     {
         ThrowIfFailureRequested();
+        var owner = Items.Single(o => o.Id == version.ObjectId);
+        if (owner.Versions.Any(v => v.Number == version.Number))
+        {
+            throw new DuplicateKeyException("duplicate version number", new Exception());
+        }
+
+        owner.Versions.Add(version);
+        return Task.CompletedTask;
+    }
+
+    public Task DeleteVersionAsync(ObjectVersion version, CancellationToken cancellationToken)
+    {
+        Items.Single(o => o.Id == version.ObjectId).Versions.Remove(version);
         return Task.CompletedTask;
     }
 
