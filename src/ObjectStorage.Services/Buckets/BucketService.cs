@@ -12,22 +12,31 @@ public class BucketService(
     TimeProvider clock) : IBucketService
 {
     private const string NameField = "name";
+    private const string QuotaField = "quotaBytes";
 
     public async Task<IReadOnlyList<BucketResponse>> GetAllAsync(CancellationToken cancellationToken)
     {
         var all = await buckets.GetAllAsync(cancellationToken);
-        return all.Select(ToResponse).ToList();
+        var used = await objects.GetUsedBytesByBucketAsync(cancellationToken);
+        return all.Select(b => ToResponse(b, used.GetValueOrDefault(b.Id))).ToList();
     }
 
-    public async Task<BucketResponse> GetByIdAsync(Guid id, CancellationToken cancellationToken) =>
-        ToResponse(await GetExistingAsync(id, cancellationToken));
+    public async Task<BucketResponse> GetByIdAsync(Guid id, CancellationToken cancellationToken)
+    {
+        var bucket = await GetExistingAsync(id, cancellationToken);
+        return ToResponse(bucket, await objects.GetUsedBytesAsync(id, cancellationToken));
+    }
 
     public async Task<BucketResponse> CreateAsync(CreateBucketRequest request, CancellationToken cancellationToken)
     {
+        ValidateQuota(request.QuotaBytes);
         await EnsureNameAvailableAsync(request.Name, excludeId: null, cancellationToken);
 
         var now = clock.GetUtcNow();
-        var bucket = new Bucket { Id = Guid.NewGuid(), Name = request.Name, CreatedAt = now, UpdatedAt = now };
+        var bucket = new Bucket
+        {
+            Id = Guid.NewGuid(), Name = request.Name, QuotaBytes = request.QuotaBytes, CreatedAt = now, UpdatedAt = now,
+        };
 
         try
         {
@@ -38,15 +47,24 @@ public class BucketService(
             throw DuplicateName(request.Name);
         }
 
-        return ToResponse(bucket);
+        return ToResponse(bucket, usedBytes: 0);
     }
 
     public async Task<BucketResponse> UpdateAsync(Guid id, UpdateBucketRequest request, CancellationToken cancellationToken)
     {
+        ValidateQuota(request.QuotaBytes);
         var bucket = await GetExistingAsync(id, cancellationToken);
         await EnsureNameAvailableAsync(request.Name, excludeId: id, cancellationToken);
+        var used = await objects.GetUsedBytesAsync(id, cancellationToken);
+        if (request.QuotaBytes is { } quota && quota < used)
+        {
+            throw new ConflictException(
+                $"Quota of {quota} bytes is below the {used} bytes bucket '{bucket.Name}' already uses.",
+                new Dictionary<string, object?> { ["quotaBytes"] = quota, ["usedBytes"] = used });
+        }
 
         bucket.Name = request.Name;
+        bucket.QuotaBytes = request.QuotaBytes;
         bucket.UpdatedAt = clock.GetUtcNow();
 
         try
@@ -58,7 +76,7 @@ public class BucketService(
             throw DuplicateName(request.Name);
         }
 
-        return ToResponse(bucket);
+        return ToResponse(bucket, used);
     }
 
     public async Task DeleteAsync(Guid id, bool force, CancellationToken cancellationToken)
@@ -97,6 +115,14 @@ public class BucketService(
     private static ValidationException DuplicateName(string name) =>
         new(NameField, $"A bucket named '{name}' already exists.");
 
-    private static BucketResponse ToResponse(Bucket bucket) =>
-        new(bucket.Id, bucket.Name, bucket.CreatedAt, bucket.UpdatedAt);
+    private static void ValidateQuota(long? quotaBytes)
+    {
+        if (quotaBytes < 0)
+        {
+            throw new ValidationException(QuotaField, "Quota must not be negative.");
+        }
+    }
+
+    private static BucketResponse ToResponse(Bucket bucket, long usedBytes) =>
+        new(bucket.Id, bucket.Name, bucket.QuotaBytes, usedBytes, bucket.CreatedAt, bucket.UpdatedAt);
 }

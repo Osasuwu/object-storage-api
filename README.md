@@ -98,8 +98,11 @@ dotnet test
 | `POST` | `/api/buckets` | `201` + `Location`, `400` |
 | `GET` | `/api/buckets` | `200` |
 | `GET` | `/api/buckets/{id}` | `200`, `404` |
-| `PUT` | `/api/buckets/{id}` | `200`, `400`, `404` |
+| `PUT` | `/api/buckets/{id}` | `200`, `400`, `404`, `409` |
 | `DELETE` | `/api/buckets/{id}[?force=true]` | `204`, `404`, `409` |
+
+У бакета может быть квота (`quotaBytes`), ответ всегда показывает занятое место
+(`usedBytes`) — см. [Квоты](#квоты).
 
 Непустой бакет удаляется только с `?force=true`: вместе с ним удаляются все его объекты и их
 файлы на диске. Без флага ответ — `409`, бакет не трогается.
@@ -112,7 +115,7 @@ curl -i -X POST http://localhost:5080/api/buckets \
   -H "Content-Type: application/json" -d '{"name":"photos"}'
 # HTTP/1.1 201 Created
 # Location: http://localhost:5080/api/buckets/8f9ef581-a0f8-4aa7-a825-b54a1ac39b0f
-# {"id":"8f9ef581-...","name":"photos","createdAt":"...","updatedAt":"..."}
+# {"id":"8f9ef581-...","name":"photos","quotaBytes":null,"usedBytes":0,"createdAt":"...","updatedAt":"..."}
 
 # список и один бакет
 curl http://localhost:5080/api/buckets
@@ -231,4 +234,58 @@ curl -i -X DELETE "$B/objects/notes.txt?versionId=<v2>"
 # неизвестная версия
 curl "$B/objects/notes.txt?versionId=00000000-0000-0000-0000-000000000001"
 # {"status":404,"detail":"Version '00000000-...' of object 'notes.txt' was not found.", ...}
+```
+
+### Квоты
+
+Квота — необязательный лимит бакета в байтах (`quotaBytes`); `null` — без лимита,
+отрицательное значение — `400`. Занятое место (`usedBytes`) — сумма размеров всех версий всех
+объектов бакета: старые версии тоже лежат на диске, поэтому тоже считаются. Удаление версии или
+объекта освобождает место.
+
+Квота проверяется до записи файла: загрузка, после которой занятое место превысит квоту,
+получает `409`, и на диск ничего не пишется. Загрузка, которая заполняет квоту ровно, проходит.
+Квоту нельзя уменьшить ниже уже занятого места — тоже `409`, бакет не меняется.
+`PUT` заменяет имя и квоту целиком: без `quotaBytes` в теле квота снимается.
+
+Две одновременные загрузки могут обе пройти проверку и вместе превысить квоту: квота — лимит
+на момент проверки, а не резервирование места.
+
+```bash
+# бакет с квотой 10 МБ
+curl -X POST http://localhost:5080/api/buckets \
+  -H "Content-Type: application/json" -d '{"name":"photos","quotaBytes":10485760}'
+# {"id":"8f9ef581-...","name":"photos","quotaBytes":10485760,"usedBytes":0,...}
+
+# изменить квоту (имя передаётся всегда)
+curl -X PUT http://localhost:5080/api/buckets/8f9ef581-a0f8-4aa7-a825-b54a1ac39b0f \
+  -H "Content-Type: application/json" -d '{"name":"photos","quotaBytes":20971520}'
+
+# снять квоту
+curl -X PUT http://localhost:5080/api/buckets/8f9ef581-a0f8-4aa7-a825-b54a1ac39b0f \
+  -H "Content-Type: application/json" -d '{"name":"photos"}'
+```
+
+Загрузка сверх квоты (квота 10 байт, занято 10):
+
+```json
+{
+  "type": "https://tools.ietf.org/html/rfc9110#section-15.5.10",
+  "title": "Conflict",
+  "status": 409,
+  "detail": "Uploading 1 bytes would exceed the quota of bucket 'photos': 10 of 10 bytes used, 0 left.",
+  "quotaBytes": 10,
+  "usedBytes": 10,
+  "remainingBytes": 0,
+  "attemptedBytes": 1
+}
+```
+
+Квота ниже занятого места:
+
+```bash
+curl -X PUT http://localhost:5080/api/buckets/8f9ef581-a0f8-4aa7-a825-b54a1ac39b0f \
+  -H "Content-Type: application/json" -d '{"name":"photos","quotaBytes":9}'
+# {"status":409,"detail":"Quota of 9 bytes is below the 10 bytes bucket 'photos' already uses.",
+#  "quotaBytes":9,"usedBytes":10, ...}
 ```

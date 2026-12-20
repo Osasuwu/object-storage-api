@@ -36,7 +36,8 @@ public class ObjectService(
             throw new ValidationException("file", "File is empty.");
         }
 
-        await EnsureBucketExistsAsync(bucketId, cancellationToken);
+        var bucket = await EnsureBucketExistsAsync(bucketId, cancellationToken);
+        await EnsureQuotaAllowsAsync(bucket, content.Length, cancellationToken);
 
         var existing = await objects.GetByKeyAsync(bucketId, key, cancellationToken);
         var saved = await files.SaveAsync(bucketId, content.Stream, cancellationToken);
@@ -143,11 +144,33 @@ public class ObjectService(
     private static ObjectVersion Latest(StoredObject stored) => stored.Versions.MaxBy(v => v.Number)
         ?? throw new InvalidOperationException($"Object '{stored.Id}' has no versions.");
 
-    private async Task EnsureBucketExistsAsync(Guid bucketId, CancellationToken cancellationToken)
+    private async Task<Bucket> EnsureBucketExistsAsync(Guid bucketId, CancellationToken cancellationToken) =>
+        await buckets.GetByIdAsync(bucketId, cancellationToken)
+        ?? throw new NotFoundException($"Bucket '{bucketId}' was not found.");
+
+    // Checked before the file is written, so content that would be rejected never reaches the disk.
+    // Every version counts: a new version adds to the space, it does not replace the old one.
+    // Two concurrent uploads can both pass the check; the quota is a limit, not a reservation.
+    private async Task EnsureQuotaAllowsAsync(Bucket bucket, long size, CancellationToken cancellationToken)
     {
-        if (await buckets.GetByIdAsync(bucketId, cancellationToken) is null)
+        if (bucket.QuotaBytes is not { } quota)
         {
-            throw new NotFoundException($"Bucket '{bucketId}' was not found.");
+            return;
+        }
+
+        var used = await objects.GetUsedBytesAsync(bucket.Id, cancellationToken);
+        var remaining = Math.Max(quota - used, 0);
+        if (size > remaining)
+        {
+            throw new ConflictException(
+                $"Uploading {size} bytes would exceed the quota of bucket '{bucket.Name}': {used} of {quota} bytes used, {remaining} left.",
+                new Dictionary<string, object?>
+                {
+                    ["quotaBytes"] = quota,
+                    ["usedBytes"] = used,
+                    ["remainingBytes"] = remaining,
+                    ["attemptedBytes"] = size,
+                });
         }
     }
 

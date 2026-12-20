@@ -22,6 +22,8 @@ public class ObjectStorageDbContext(DbContextOptions<ObjectStorageDbContext> opt
             bucket.HasKey(b => b.Id);
             bucket.Property(b => b.Id).HasColumnName("id");
             bucket.Property(b => b.Name).HasColumnName("name").HasMaxLength(BucketNameMaxLength).IsRequired();
+            bucket.Property(b => b.QuotaBytes).HasColumnName("quota_bytes");
+            bucket.ToTable(t => t.HasCheckConstraint("ck_buckets_quota_bytes_non_negative", "quota_bytes >= 0"));
             bucket.Property(b => b.CreatedAt).HasColumnName("created_at");
             bucket.Property(b => b.UpdatedAt).HasColumnName("updated_at");
             bucket.HasIndex(b => b.Name).IsUnique();

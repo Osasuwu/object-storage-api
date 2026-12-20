@@ -12,6 +12,12 @@ public interface IObjectRepository
 
     Task<bool> AnyInBucketAsync(Guid bucketId, CancellationToken cancellationToken);
 
+    /// <summary>Sum of the sizes of all versions of all objects in the bucket; 0 when it is empty.</summary>
+    Task<long> GetUsedBytesAsync(Guid bucketId, CancellationToken cancellationToken);
+
+    /// <summary>Used bytes per bucket; a bucket without objects is absent from the result.</summary>
+    Task<IReadOnlyDictionary<Guid, long>> GetUsedBytesByBucketAsync(CancellationToken cancellationToken);
+
     /// <summary>Adds an object together with the versions in its <see cref="StoredObject.Versions"/>.</summary>
     /// <exception cref="DuplicateKeyException">An object with the same key already exists in the bucket.</exception>
     Task AddAsync(StoredObject storedObject, CancellationToken cancellationToken);

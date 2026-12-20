@@ -20,6 +20,15 @@ public class ObjectRepository(ObjectStorageDbContext db) : IObjectRepository
     public Task<bool> AnyInBucketAsync(Guid bucketId, CancellationToken cancellationToken) =>
         db.Objects.AnyAsync(o => o.BucketId == bucketId, cancellationToken);
 
+    public Task<long> GetUsedBytesAsync(Guid bucketId, CancellationToken cancellationToken) =>
+        db.ObjectVersions.Where(v => v.Object!.BucketId == bucketId).SumAsync(v => v.Size, cancellationToken);
+
+    public async Task<IReadOnlyDictionary<Guid, long>> GetUsedBytesByBucketAsync(CancellationToken cancellationToken) =>
+        await db.ObjectVersions
+            .GroupBy(v => v.Object!.BucketId)
+            .Select(g => new { BucketId = g.Key, Used = g.Sum(v => v.Size) })
+            .ToDictionaryAsync(x => x.BucketId, x => x.Used, cancellationToken);
+
     public async Task AddAsync(StoredObject storedObject, CancellationToken cancellationToken)
     {
         db.Objects.Add(storedObject);
