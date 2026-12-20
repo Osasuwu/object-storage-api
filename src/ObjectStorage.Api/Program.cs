@@ -11,7 +11,9 @@ var connectionString = builder.Configuration.GetConnectionString("Default");
 if (string.IsNullOrWhiteSpace(connectionString))
 {
     throw new InvalidOperationException(
-        "Connection string 'Default' is not configured. Set ConnectionStrings__Default in the environment.");
+        "Connection string 'Default' is not configured. In Development set it with " +
+        "'dotnet user-secrets set ConnectionStrings:Default \"...\" --project src/ObjectStorage.Api', " +
+        "elsewhere with the ConnectionStrings__Default environment variable.");
 }
 
 builder.Services.AddRepositories(connectionString);

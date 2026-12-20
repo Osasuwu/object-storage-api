@@ -27,7 +27,17 @@
 ```bash
 git clone https://github.com/Osasuwu/object-storage-api.git
 cd object-storage-api
+
+# 1. пароль базы: скопируйте пример и впишите любой пароль в POSTGRES_PASSWORD
+cp .env.example .env            # PowerShell: Copy-Item .env.example .env
+
+# 2. PostgreSQL в Docker
 docker compose up -d --wait
+
+# 3. строка подключения с тем же паролем — в user secrets, не в репозиторий
+dotnet user-secrets set ConnectionStrings:Default "Host=localhost;Port=5432;Database=objectstorage;Username=objectstorage;Password=<пароль из .env>" --project src/ObjectStorage.Api
+
+# 4. API
 dotnet run --project src/ObjectStorage.Api
 ```
 
@@ -51,18 +61,33 @@ tests/ObjectStorage.Tests        модульные тесты сервисов 
 ### 1. База данных
 
 ```bash
+cp .env.example .env            # впишите пароль в POSTGRES_PASSWORD
 docker compose up -d --wait
 ```
 
-`--wait` дожидается, пока база пройдёт healthcheck. Поднимается PostgreSQL 17 на `localhost:5432`: база, пользователь и пароль — `objectstorage`.
-Это пароль только для локальной разработки. Порт и пароль меняются переменными
-`POSTGRES_PORT` и `POSTGRES_PASSWORD`.
+Пароль в репозитории не хранится: `docker compose` берёт `POSTGRES_PASSWORD` из файла `.env`
+рядом с `docker-compose.yml`, а `.env` в git не попадает. Без пароля compose не стартует и
+говорит, что его нужно задать. Пароль лучше выбрать из букв и цифр: `;` ломает строку
+подключения. Порт меняется переменной `POSTGRES_PORT` там же.
+
+`--wait` дожидается, пока база пройдёт healthcheck. Поднимается PostgreSQL 17 на
+`127.0.0.1:5432` (с других машин недоступен), база и пользователь — `objectstorage`.
+
+Пароль задаётся при первом создании тома. Чтобы сменить его потом, том нужно пересоздать:
+`docker compose down -v` (удаляет данные базы).
 
 ### 2. Строка подключения
 
-Приложение берёт её из `ConnectionStrings:Default`. Для окружения Development она лежит в
-`src/ObjectStorage.Api/appsettings.Development.json` и смотрит на базу из docker-compose. В
-`appsettings.json` она пустая: в другом окружении её задают переменной окружения
+Приложение берёт её из `ConnectionStrings:Default`; в `appsettings*.json` её нет. В Development
+она хранится в [user secrets](https://learn.microsoft.com/aspnet/core/security/app-secrets) —
+вне папки проекта, в профиле пользователя:
+
+```bash
+dotnet user-secrets set ConnectionStrings:Default "Host=localhost;Port=5432;Database=objectstorage;Username=objectstorage;Password=<пароль из .env>" --project src/ObjectStorage.Api
+dotnet user-secrets list --project src/ObjectStorage.Api   # проверить
+```
+
+В другом окружении её задают переменной окружения:
 
 ```bash
 export ConnectionStrings__Default="Host=...;Port=5432;Database=...;Username=...;Password=..."
@@ -70,7 +95,7 @@ export ConnectionStrings__Default="Host=...;Port=5432;Database=...;Username=...;
 
 В PowerShell: `$env:ConnectionStrings__Default = "Host=...;..."`.
 
-Без строки подключения приложение не стартует и пишет, чего не хватает.
+Без строки подключения приложение не стартует и пишет, как её задать.
 
 Содержимое объектов пишется в папку `Storage:RootPath` (по умолчанию `data`, относительно
 папки проекта API; в git она не попадает). Переменная окружения — `Storage__RootPath`.
