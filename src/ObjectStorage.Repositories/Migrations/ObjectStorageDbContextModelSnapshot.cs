@@ -51,16 +51,11 @@ namespace ObjectStorage.Repositories.Migrations
                     b.ToTable("buckets", (string)null);
                 });
 
-            modelBuilder.Entity("ObjectStorage.Repositories.Entities.StoredObject", b =>
+            modelBuilder.Entity("ObjectStorage.Repositories.Entities.ObjectVersion", b =>
                 {
                     b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("uuid")
                         .HasColumnName("id");
-
-                    b.Property<Guid>("BucketId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("bucket_id");
 
                     b.Property<string>("ContentType")
                         .IsRequired()
@@ -72,11 +67,13 @@ namespace ObjectStorage.Repositories.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
 
-                    b.Property<string>("Key")
-                        .IsRequired()
-                        .HasMaxLength(1024)
-                        .HasColumnType("character varying(1024)")
-                        .HasColumnName("key");
+                    b.Property<int>("Number")
+                        .HasColumnType("integer")
+                        .HasColumnName("number");
+
+                    b.Property<Guid>("ObjectId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("object_id");
 
                     b.Property<long>("Size")
                         .HasColumnType("bigint")
@@ -88,9 +85,34 @@ namespace ObjectStorage.Repositories.Migrations
                         .HasColumnType("character varying(512)")
                         .HasColumnName("storage_path");
 
-                    b.Property<DateTimeOffset>("UpdatedAt")
+                    b.HasKey("Id");
+
+                    b.HasIndex("ObjectId", "Number")
+                        .IsUnique();
+
+                    b.ToTable("object_versions", (string)null);
+                });
+
+            modelBuilder.Entity("ObjectStorage.Repositories.Entities.StoredObject", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("BucketId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("bucket_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone")
-                        .HasColumnName("updated_at");
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("Key")
+                        .IsRequired()
+                        .HasMaxLength(1024)
+                        .HasColumnType("character varying(1024)")
+                        .HasColumnName("key");
 
                     b.HasKey("Id");
 
@@ -98,6 +120,17 @@ namespace ObjectStorage.Repositories.Migrations
                         .IsUnique();
 
                     b.ToTable("objects", (string)null);
+                });
+
+            modelBuilder.Entity("ObjectStorage.Repositories.Entities.ObjectVersion", b =>
+                {
+                    b.HasOne("ObjectStorage.Repositories.Entities.StoredObject", "Object")
+                        .WithMany("Versions")
+                        .HasForeignKey("ObjectId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Object");
                 });
 
             modelBuilder.Entity("ObjectStorage.Repositories.Entities.StoredObject", b =>
@@ -109,6 +142,11 @@ namespace ObjectStorage.Repositories.Migrations
                         .IsRequired();
 
                     b.Navigation("Bucket");
+                });
+
+            modelBuilder.Entity("ObjectStorage.Repositories.Entities.StoredObject", b =>
+                {
+                    b.Navigation("Versions");
                 });
 #pragma warning restore 612, 618
         }
