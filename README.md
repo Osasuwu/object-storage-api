@@ -3,10 +3,75 @@
 Учебное объектное хранилище на ASP.NET Core (.NET 10): бакеты и объекты в них. Метаданные
 хранятся в PostgreSQL, содержимое файлов — на диске.
 
+## Цель и задача
+
+Сервис для приложений и разработчиков, которым нужно хранить файлы по HTTP, не заводя для
+этого облачное хранилище: загрузить файл под понятным ключом, получить его обратно, не
+потерять прошлые версии при перезаписи и не дать одному разделу занять весь диск. Это
+упрощённая модель S3-подобного хранилища: бакет — контейнер с квотой, объект — файл под
+ключом, у объекта есть история версий.
+
+Возможности:
+
+- [бакеты](#бакеты) — создание, список, переименование, удаление (непустой — только с `?force=true`);
+- [объекты](#объекты) — загрузка файла под ключом, список, скачивание, удаление;
+- [версии](#версии) — повторная загрузка под тем же ключом добавляет версию, любую можно
+  скачать или удалить;
+- [квоты](#квоты) — лимит места на бакет, загрузка сверх него отклоняется до записи файла;
+- ошибки в формате [ProblemDetails](#ошибки), документация в Swagger UI.
+
+Сценарии: завести бакет с квотой → загрузить файлы → перезаписать файл и откатиться к прошлой
+версии → посмотреть, сколько места занято → удалить ненужное (или весь бакет с `?force=true`).
+
+## Почему ASP.NET Core
+
+- Потоковая работа с файлами из коробки: multipart-загрузка и отдача файла (`File(stream)`)
+  без чтения целиком в память.
+- Встроенный DI, конфигурация (appsettings, переменные окружения, user secrets) и
+  ProblemDetails — слои и обработка ошибок собираются стандартными средствами, без сторонних
+  библиотек.
+- EF Core с провайдером Npgsql: схема PostgreSQL ведётся миграциями, запросы асинхронные.
+- Swagger (Swashbuckle) строится по контроллерам и XML-комментариям, документация не
+  расходится с кодом.
+- Кроссплатформенность: один и тот же код собирается и тестируется в CI на Linux и
+  запускается на Windows.
+
+## Участники
+
+Проект выполнен одним участником — [Osasuwu](https://github.com/Osasuwu): анализ требований,
+проектирование API и схемы БД, разработка, тесты, документация.
+
 ## Требования
 
-- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
+- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) — `dotnet --version` от `10.0`
 - [Docker](https://www.docker.com/) с Docker Compose (для PostgreSQL)
+- git и curl для примеров (в Windows 10+ `curl.exe` уже есть)
+- свободные порты `5432` (PostgreSQL) и `5080` (API)
+
+Инструмент миграций `dotnet-ef` ставить глобально не нужно: он закреплён в
+`dotnet-tools.json` и ставится командой `dotnet tool restore`.
+
+## Быстрый старт
+
+```bash
+git clone https://github.com/Osasuwu/object-storage-api.git
+cd object-storage-api
+
+# 1. пароль базы: скопируйте пример и впишите любой пароль в POSTGRES_PASSWORD
+cp .env.example .env            # PowerShell: Copy-Item .env.example .env
+
+# 2. PostgreSQL в Docker
+docker compose up -d --wait
+
+# 3. строка подключения с тем же паролем — в user secrets, не в репозиторий
+dotnet user-secrets set ConnectionStrings:Default "Host=localhost;Port=5432;Database=objectstorage;Username=objectstorage;Password=<пароль из .env>" --project src/ObjectStorage.Api
+
+# 4. API
+dotnet run --project src/ObjectStorage.Api
+```
+
+Откройте <http://localhost:5080/swagger>. В Development миграции применяются при старте сами,
+отдельный шаг не нужен. Подробности каждого шага — ниже.
 
 ## Структура
 
@@ -25,24 +90,41 @@ tests/ObjectStorage.Tests        модульные тесты сервисов 
 ### 1. База данных
 
 ```bash
-docker compose up -d
+cp .env.example .env            # впишите пароль в POSTGRES_PASSWORD
+docker compose up -d --wait
 ```
 
-Поднимается PostgreSQL 17 на `localhost:5432`: база, пользователь и пароль — `objectstorage`.
-Это пароль только для локальной разработки. Порт и пароль меняются переменными
-`POSTGRES_PORT` и `POSTGRES_PASSWORD`.
+Пароль в репозитории не хранится: `docker compose` берёт `POSTGRES_PASSWORD` из файла `.env`
+рядом с `docker-compose.yml`, а `.env` в git не попадает. Без пароля compose не стартует и
+говорит, что его нужно задать. Пароль лучше выбрать из букв и цифр: `;` ломает строку
+подключения. Порт меняется переменной `POSTGRES_PORT` там же.
+
+`--wait` дожидается, пока база пройдёт healthcheck. Поднимается PostgreSQL 17 на
+`127.0.0.1:5432` (с других машин недоступен), база и пользователь — `objectstorage`.
+
+Пароль задаётся при первом создании тома. Чтобы сменить его потом, том нужно пересоздать:
+`docker compose down -v` (удаляет данные базы).
 
 ### 2. Строка подключения
 
-Приложение берёт её из `ConnectionStrings:Default`. Для окружения Development она лежит в
-`src/ObjectStorage.Api/appsettings.Development.json` и смотрит на базу из docker-compose. В
-`appsettings.json` она пустая: в другом окружении её задают переменной окружения
+Приложение берёт её из `ConnectionStrings:Default`; в `appsettings*.json` её нет. В Development
+она хранится в [user secrets](https://learn.microsoft.com/aspnet/core/security/app-secrets) —
+вне папки проекта, в профиле пользователя:
+
+```bash
+dotnet user-secrets set ConnectionStrings:Default "Host=localhost;Port=5432;Database=objectstorage;Username=objectstorage;Password=<пароль из .env>" --project src/ObjectStorage.Api
+dotnet user-secrets list --project src/ObjectStorage.Api   # проверить
+```
+
+В другом окружении её задают переменной окружения:
 
 ```bash
 export ConnectionStrings__Default="Host=...;Port=5432;Database=...;Username=...;Password=..."
 ```
 
-Без строки подключения приложение не стартует и пишет, чего не хватает.
+В PowerShell: `$env:ConnectionStrings__Default = "Host=...;..."`.
+
+Без строки подключения приложение не стартует и пишет, как её задать.
 
 Содержимое объектов пишется в папку `Storage:RootPath` (по умолчанию `data`, относительно
 папки проекта API; в git она не попадает). Переменная окружения — `Storage__RootPath`.
@@ -54,6 +136,7 @@ export ConnectionStrings__Default="Host=...;Port=5432;Database=...;Username=...;
 
 ```bash
 dotnet tool restore
+dotnet build    # на свежем клоне: ef нужны восстановленные пакеты
 dotnet ef database update --project src/ObjectStorage.Repositories --startup-project src/ObjectStorage.Api
 ```
 
@@ -83,10 +166,52 @@ dotnet test
 
 | Код | Когда |
 |-----|-------|
-| 400 | невалидный ввод: занятое имя бакета, плохой ключ объекта, пустой файл |
-| 404 | бакет или объект не найден |
-| 409 | удаление непустого бакета без `?force=true`; одновременная загрузка одного ключа |
+| 400 | невалидный ввод: плохое или занятое имя бакета, отрицательная квота, плохой ключ объекта, пустой файл |
+| 404 | бакет, объект или версия не найдены |
+| 409 | удаление непустого бакета без `?force=true`; загрузка сверх квоты; квота ниже занятого места; одновременная загрузка одного ключа |
 | 500 | непредвиденная ошибка |
+
+## Демо: CRUD и ошибки
+
+Готовая последовательность для bash (на Windows — Git Bash) при запущенном API. Команды идут
+по порядку: следующие берут `id` бакета из заголовка `Location` первой.
+
+```bash
+API=http://localhost:5080/api
+
+# 1. создать бакет → 201 Created + Location
+curl -si -X POST $API/buckets -H "Content-Type: application/json" \
+  -d '{"name":"demo"}' | tee create.txt
+ID=$(sed -nE 's#^Location: .*/buckets/([^[:space:]]+).*#\1#ip' create.txt)
+
+# 2. прочитать → 200 OK
+curl -i $API/buckets/$ID
+
+# 3. изменить: новое имя и квота 1 МБ → 200 OK
+curl -i -X PUT $API/buckets/$ID -H "Content-Type: application/json" \
+  -d '{"name":"demo-renamed","quotaBytes":1048576}'
+
+# 4. загрузить объект в бакет → 201 Created; список объектов → 200 OK
+printf 'hello' > hello.txt
+curl -i -X PUT $API/buckets/$ID/objects/hello.txt -F "file=@hello.txt"
+curl -i $API/buckets/$ID/objects
+
+# 5. 400 Bad Request: невалидное имя, ProblemDetails с полем errors.name
+curl -i -X POST $API/buckets -H "Content-Type: application/json" -d '{"name":"Bad_Name"}'
+
+# 6. 404 Not Found: такого бакета нет
+curl -i $API/buckets/00000000-0000-0000-0000-000000000000
+
+# 7. удалить: без force → 409 (бакет не пуст), с force → 204 No Content
+curl -i -X DELETE $API/buckets/$ID
+curl -i -X DELETE "$API/buckets/$ID?force=true"
+
+# 8. бакет удалён → 404
+curl -i $API/buckets/$ID
+rm -f create.txt hello.txt
+```
+
+То же можно показать в Swagger UI: `http://localhost:5080/swagger`.
 
 ## Бакеты
 
