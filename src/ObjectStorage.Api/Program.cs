@@ -1,5 +1,9 @@
+using System.Reflection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.OpenApi;
+using ObjectStorage.Api.Errors;
 using ObjectStorage.Repositories;
+using ObjectStorage.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -11,10 +15,33 @@ if (string.IsNullOrWhiteSpace(connectionString))
 }
 
 builder.Services.AddRepositories(connectionString);
+builder.Services.AddObjectStorageServices();
+
+builder.Services.AddProblemDetails(options =>
+    options.CustomizeProblemDetails = ctx => ctx.ProblemDetails.Extensions["traceId"] = ctx.HttpContext.TraceIdentifier);
+builder.Services.AddExceptionHandler<ServiceExceptionHandler>();
 
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen();
+builder.Services.AddSwaggerGen(options =>
+{
+    options.SwaggerDoc("v1", new OpenApiInfo
+    {
+        Title = "Object Storage API",
+        Version = "v1",
+        Description = "Buckets and objects stored on disk, metadata in PostgreSQL.",
+    });
+
+    // XML comments from the API (controllers) and Services (DTOs) assemblies.
+    foreach (var assembly in new[] { Assembly.GetExecutingAssembly(), typeof(ServicesServiceCollectionExtensions).Assembly })
+    {
+        var xml = Path.Combine(AppContext.BaseDirectory, $"{assembly.GetName().Name}.xml");
+        if (File.Exists(xml))
+        {
+            options.IncludeXmlComments(xml);
+        }
+    }
+});
 
 var app = builder.Build();
 
@@ -23,6 +50,9 @@ if (app.Configuration.GetValue<bool>("Database:MigrateOnStartup"))
     using var scope = app.Services.CreateScope();
     await scope.ServiceProvider.GetRequiredService<ObjectStorageDbContext>().Database.MigrateAsync();
 }
+
+app.UseExceptionHandler();
+app.UseStatusCodePages();
 
 app.UseSwagger();
 app.UseSwaggerUI();
