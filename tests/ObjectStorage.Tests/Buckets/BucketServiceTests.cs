@@ -149,7 +149,7 @@ public class BucketServiceTests
     {
         var bucket = Seed("photos");
         var file = await _files.SaveAsync(bucket.Id, new MemoryStream([1, 2, 3]), Ct);
-        _objects.Items.Add(new StoredObject { Id = Guid.NewGuid(), BucketId = bucket.Id, Key = "a.jpg", StoragePath = file.Path });
+        SeedObject(bucket, "a.jpg", file.Path);
 
         var error = await Assert.ThrowsAsync<ConflictException>(() => _service.DeleteAsync(bucket.Id, force: false, Ct));
 
@@ -159,11 +159,12 @@ public class BucketServiceTests
     }
 
     [Fact]
-    public async Task Delete_non_empty_bucket_with_force_removes_bucket_and_its_files()
+    public async Task Delete_non_empty_bucket_with_force_removes_bucket_and_files_of_all_versions()
     {
         var bucket = Seed("photos");
-        var file = await _files.SaveAsync(bucket.Id, new MemoryStream([1, 2, 3]), Ct);
-        _objects.Items.Add(new StoredObject { Id = Guid.NewGuid(), BucketId = bucket.Id, Key = "a.jpg", StoragePath = file.Path });
+        var first = await _files.SaveAsync(bucket.Id, new MemoryStream([1, 2, 3]), Ct);
+        var second = await _files.SaveAsync(bucket.Id, new MemoryStream([4, 5]), Ct);
+        SeedObject(bucket, "a.jpg", first.Path, second.Path);
 
         await _service.DeleteAsync(bucket.Id, force: true, Ct);
 
@@ -179,6 +180,14 @@ public class BucketServiceTests
 
     private const string BadCharacters =
         "Bucket name may contain only lowercase Latin letters, digits and hyphens, and must start and end with a letter or digit.";
+
+    private void SeedObject(Bucket bucket, string key, params string[] versionPaths)
+    {
+        var stored = new StoredObject { Id = Guid.NewGuid(), BucketId = bucket.Id, Key = key };
+        stored.Versions.AddRange(versionPaths.Select((path, i) =>
+            new ObjectVersion { Id = Guid.NewGuid(), ObjectId = stored.Id, Number = i + 1, StoragePath = path }));
+        _objects.Items.Add(stored);
+    }
 
     private Bucket Seed(string name)
     {

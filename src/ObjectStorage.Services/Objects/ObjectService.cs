@@ -7,9 +7,10 @@ using ObjectStorage.Services.Errors;
 namespace ObjectStorage.Services.Objects;
 
 /// <summary>
-/// Objects: content on disk, metadata in the database. The file is written before its metadata,
-/// and a file the metadata no longer points to is deleted, so a failure leaves no orphan file
-/// and no row without content.
+/// Objects and their versions: content on disk, metadata in the database. Every upload adds a version;
+/// the latest one (highest number) is the current content. A file is written before its metadata, and a
+/// file the metadata no longer points to is deleted, so a failure leaves no orphan file and no row
+/// without content.
 /// </summary>
 public class ObjectService(
     IBucketRepository buckets,
@@ -24,7 +25,7 @@ public class ObjectService(
     {
         await EnsureBucketExistsAsync(bucketId, cancellationToken);
         var all = await objects.ListAsync(bucketId, cancellationToken);
-        return all.Select(ToResponse).ToList();
+        return all.Select(o => ToResponse(o, Latest(o))).ToList();
     }
 
     public async Task<UploadResult> UploadAsync(Guid bucketId, string key, UploadContent content, CancellationToken cancellationToken)
@@ -39,36 +40,33 @@ public class ObjectService(
 
         var existing = await objects.GetByKeyAsync(bucketId, key, cancellationToken);
         var saved = await files.SaveAsync(bucketId, content.Stream, cancellationToken);
-        var contentType = string.IsNullOrWhiteSpace(content.ContentType) ? DefaultContentType : content.ContentType;
         var now = clock.GetUtcNow();
+        var version = new ObjectVersion
+        {
+            Id = Guid.NewGuid(),
+            Size = saved.Size,
+            ContentType = string.IsNullOrWhiteSpace(content.ContentType) ? DefaultContentType : content.ContentType,
+            StoragePath = saved.Path,
+            CreatedAt = now,
+        };
 
         try
         {
             if (existing is null)
             {
-                var created = new StoredObject
-                {
-                    Id = Guid.NewGuid(),
-                    BucketId = bucketId,
-                    Key = key,
-                    Size = saved.Size,
-                    ContentType = contentType,
-                    StoragePath = saved.Path,
-                    CreatedAt = now,
-                    UpdatedAt = now,
-                };
+                var created = new StoredObject { Id = Guid.NewGuid(), BucketId = bucketId, Key = key, CreatedAt = now };
+                version.ObjectId = created.Id;
+                version.Number = 1;
+                created.Versions.Add(version);
                 await objects.AddAsync(created, cancellationToken);
-                return new UploadResult(ToResponse(created), Created: true);
+                return new UploadResult(ToResponse(created, version), Created: true);
             }
 
-            var oldPath = existing.StoragePath;
-            existing.Size = saved.Size;
-            existing.ContentType = contentType;
-            existing.StoragePath = saved.Path;
-            existing.UpdatedAt = now;
-            await objects.UpdateAsync(existing, cancellationToken);
-            await DeleteFileQuietlyAsync(oldPath);
-            return new UploadResult(ToResponse(existing), Created: false);
+            // One above the highest, not count + 1: after deleting version 1 of [1, 2] the next one is 3.
+            version.ObjectId = existing.Id;
+            version.Number = existing.Versions.Max(v => v.Number) + 1;
+            await objects.AddVersionAsync(version, cancellationToken);
+            return new UploadResult(ToResponse(existing, version), Created: false);
         }
         catch (DuplicateKeyException)
         {
@@ -82,17 +80,52 @@ public class ObjectService(
         }
     }
 
-    public async Task<ObjectDownload> DownloadAsync(Guid bucketId, string key, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<VersionResponse>> ListVersionsAsync(Guid bucketId, string key, CancellationToken cancellationToken)
     {
         var stored = await GetExistingAsync(bucketId, key, cancellationToken);
-        return new ObjectDownload(files.OpenRead(stored.StoragePath), stored.ContentType, stored.Size);
+        var latest = Latest(stored);
+        return stored.Versions
+            .OrderByDescending(v => v.Number)
+            .Select(v => new VersionResponse(v.Id, v.Number, v.Size, v.ContentType, v.CreatedAt, IsLatest: v == latest))
+            .ToList();
     }
 
-    public async Task DeleteAsync(Guid bucketId, string key, CancellationToken cancellationToken)
+    public async Task<ObjectDownload> DownloadAsync(Guid bucketId, string key, Guid? versionId, CancellationToken cancellationToken)
     {
         var stored = await GetExistingAsync(bucketId, key, cancellationToken);
+        var version = versionId is { } id ? FindVersion(stored, id) : Latest(stored);
+        return new ObjectDownload(files.OpenRead(version.StoragePath), version.ContentType, version.Size, version.Id);
+    }
+
+    public async Task DeleteAsync(Guid bucketId, string key, Guid? versionId, CancellationToken cancellationToken)
+    {
+        var stored = await GetExistingAsync(bucketId, key, cancellationToken);
+        if (versionId is not { } id)
+        {
+            await DeleteObjectAsync(stored, cancellationToken);
+            return;
+        }
+
+        var version = FindVersion(stored, id);
+        if (stored.Versions.Count == 1)
+        {
+            await DeleteObjectAsync(stored, cancellationToken);
+            return;
+        }
+
+        // The previous version becomes current by itself: it now has the highest number.
+        await objects.DeleteVersionAsync(version, cancellationToken);
+        await DeleteFileQuietlyAsync(version.StoragePath);
+    }
+
+    private async Task DeleteObjectAsync(StoredObject stored, CancellationToken cancellationToken)
+    {
+        var paths = stored.Versions.Select(v => v.StoragePath).ToList();
         await objects.DeleteAsync(stored, cancellationToken);
-        await DeleteFileQuietlyAsync(stored.StoragePath);
+        foreach (var path in paths)
+        {
+            await DeleteFileQuietlyAsync(path);
+        }
     }
 
     private async Task<StoredObject> GetExistingAsync(Guid bucketId, string key, CancellationToken cancellationToken)
@@ -102,6 +135,13 @@ public class ObjectService(
         return await objects.GetByKeyAsync(bucketId, key, cancellationToken)
             ?? throw new NotFoundException($"Object '{key}' was not found in bucket '{bucketId}'.");
     }
+
+    private static ObjectVersion FindVersion(StoredObject stored, Guid versionId) =>
+        stored.Versions.FirstOrDefault(v => v.Id == versionId)
+        ?? throw new NotFoundException($"Version '{versionId}' of object '{stored.Key}' was not found.");
+
+    private static ObjectVersion Latest(StoredObject stored) => stored.Versions.MaxBy(v => v.Number)
+        ?? throw new InvalidOperationException($"Object '{stored.Id}' has no versions.");
 
     private async Task EnsureBucketExistsAsync(Guid bucketId, CancellationToken cancellationToken)
     {
@@ -132,6 +172,6 @@ public class ObjectService(
         }
     }
 
-    private static ObjectResponse ToResponse(StoredObject stored) =>
-        new(stored.Id, stored.Key, stored.Size, stored.ContentType, stored.CreatedAt, stored.UpdatedAt);
+    private static ObjectResponse ToResponse(StoredObject stored, ObjectVersion latest) =>
+        new(stored.Id, stored.Key, latest.Id, latest.Size, latest.ContentType, stored.CreatedAt, latest.CreatedAt);
 }

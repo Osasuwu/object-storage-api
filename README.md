@@ -163,14 +163,15 @@ curl -i -X DELETE "http://localhost:5080/api/buckets/8f9ef581-a0f8-4aa7-a825-b54
 Объект — файл в бакете под ключом. Ключ уникален в бакете, до 1024 символов, может содержать
 `/` как разделитель папок (`docs/2026/report.pdf`), но не может начинаться или заканчиваться
 на `/`, содержать пустые сегменты (`a//b`) и управляющие символы. Пустой файл не принимается.
-Повторная загрузка под тем же ключом заменяет содержимое.
+Повторная загрузка под тем же ключом добавляет новую версию (см. [Версии](#версии)).
 
 | Метод | Путь | Ответ |
 |-------|------|-------|
-| `PUT` | `/api/buckets/{bucketId}/objects/{key}` | `201` + `Location` (новый), `200` (замена), `400`, `404`, `409` |
-| `GET` | `/api/buckets/{bucketId}/objects` | `200`, `404` |
-| `GET` | `/api/buckets/{bucketId}/objects/{key}` | `200` + файл, `400`, `404` |
-| `DELETE` | `/api/buckets/{bucketId}/objects/{key}` | `204`, `400`, `404` |
+| `PUT` | `/api/buckets/{bucketId}/objects/{key}` | `201` + `Location` (новый объект), `200` (новая версия), `400`, `404`, `409` |
+| `GET` | `/api/buckets/{bucketId}/objects` | `200` (у каждого объекта — его последняя версия), `404` |
+| `GET` | `/api/buckets/{bucketId}/objects/{key}[?versionId=]` | `200` + файл + `X-Version-Id`, `400`, `404` |
+| `DELETE` | `/api/buckets/{bucketId}/objects/{key}[?versionId=]` | `204`, `400`, `404` |
+| `GET` | `/api/buckets/{bucketId}/versions/{key}` | `200` (версии от новой к старой), `400`, `404` |
 
 Файл передаётся как `multipart/form-data` в поле `file`; в Swagger UI для этого есть кнопка
 выбора файла. Swagger UI кодирует `/` в ключе как `%2F` — это тоже принимается.
@@ -186,15 +187,48 @@ B=http://localhost:5080/api/buckets/8f9ef581-a0f8-4aa7-a825-b54a1ac39b0f
 curl -i -X PUT "$B/objects/docs/2026/report.txt" -F "file=@report.txt"
 # HTTP/1.1 201 Created
 # Location: http://localhost:5080/api/buckets/8f9ef581-.../objects/docs/2026/report.txt
-# {"id":"bf57d4e7-...","key":"docs/2026/report.txt","size":11,"contentType":"text/plain","createdAt":"...","updatedAt":"..."}
+# {"id":"bf57d4e7-...","key":"docs/2026/report.txt","versionId":"3c1d...","size":11,"contentType":"text/plain","createdAt":"...","updatedAt":"..."}
 
 # список объектов бакета
 curl "$B/objects"
 
-# скачать
+# скачать последнюю версию
 curl -o report.txt "$B/objects/docs/2026/report.txt"
 
-# удалить
+# удалить объект целиком, со всеми версиями
 curl -i -X DELETE "$B/objects/docs/2026/report.txt"
 # HTTP/1.1 204 No Content
+```
+
+### Версии
+
+Каждая загрузка под существующим ключом — новая версия, старые файлы остаются на диске.
+Версии нумеруются с 1, новая получает номер на единицу больше наибольшего из оставшихся.
+Без `versionId` скачивание отдаёт последнюю версию, удаление убирает объект со всеми версиями.
+С `versionId` — конкретную версию; заголовок `X-Version-Id` в ответе на скачивание показывает,
+какая версия отдана.
+
+Удаление последней версии делает текущей предыдущую. Удаление единственной версии удаляет
+объект. Объекты, загруженные до появления версий, после миграции стали версией 1.
+
+```bash
+curl -X PUT "$B/objects/notes.txt" -F "file=@v1.txt"   # 201, versionId v1
+curl -X PUT "$B/objects/notes.txt" -F "file=@v2.txt"   # 200, versionId v2
+
+# список версий, от новой к старой
+curl "$B/versions/notes.txt"
+# [{"id":"<v2>","number":2,"size":...,"isLatest":true},
+#  {"id":"<v1>","number":1,"size":...,"isLatest":false}]
+
+# скачать конкретную версию
+curl -i "$B/objects/notes.txt?versionId=<v1>"
+# X-Version-Id: <v1>
+
+# удалить последнюю версию — текущей становится v1
+curl -i -X DELETE "$B/objects/notes.txt?versionId=<v2>"
+# HTTP/1.1 204 No Content
+
+# неизвестная версия
+curl "$B/objects/notes.txt?versionId=00000000-0000-0000-0000-000000000001"
+# {"status":404,"detail":"Version '00000000-...' of object 'notes.txt' was not found.", ...}
 ```

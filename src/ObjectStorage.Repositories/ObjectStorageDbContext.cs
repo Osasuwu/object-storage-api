@@ -12,6 +12,8 @@ public class ObjectStorageDbContext(DbContextOptions<ObjectStorageDbContext> opt
 
     public DbSet<StoredObject> Objects => Set<StoredObject>();
 
+    public DbSet<ObjectVersion> ObjectVersions => Set<ObjectVersion>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.Entity<Bucket>(bucket =>
@@ -32,15 +34,30 @@ public class ObjectStorageDbContext(DbContextOptions<ObjectStorageDbContext> opt
             obj.Property(o => o.Id).HasColumnName("id");
             obj.Property(o => o.BucketId).HasColumnName("bucket_id");
             obj.Property(o => o.Key).HasColumnName("key").HasMaxLength(ObjectKeyMaxLength).IsRequired();
-            obj.Property(o => o.Size).HasColumnName("size");
-            obj.Property(o => o.ContentType).HasColumnName("content_type").HasMaxLength(255).IsRequired();
-            obj.Property(o => o.StoragePath).HasColumnName("storage_path").HasMaxLength(512).IsRequired();
             obj.Property(o => o.CreatedAt).HasColumnName("created_at");
-            obj.Property(o => o.UpdatedAt).HasColumnName("updated_at");
             obj.HasIndex(o => new { o.BucketId, o.Key }).IsUnique();
             obj.HasOne(o => o.Bucket)
                 .WithMany()
                 .HasForeignKey(o => o.BucketId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<ObjectVersion>(version =>
+        {
+            version.ToTable("object_versions");
+            version.HasKey(v => v.Id);
+            // Ids are assigned by the service, so a version reached through the navigation is an insert.
+            version.Property(v => v.Id).HasColumnName("id").ValueGeneratedNever();
+            version.Property(v => v.ObjectId).HasColumnName("object_id");
+            version.Property(v => v.Number).HasColumnName("number");
+            version.Property(v => v.Size).HasColumnName("size");
+            version.Property(v => v.ContentType).HasColumnName("content_type").HasMaxLength(255).IsRequired();
+            version.Property(v => v.StoragePath).HasColumnName("storage_path").HasMaxLength(512).IsRequired();
+            version.Property(v => v.CreatedAt).HasColumnName("created_at");
+            version.HasIndex(v => new { v.ObjectId, v.Number }).IsUnique();
+            version.HasOne(v => v.Object)
+                .WithMany(o => o.Versions)
+                .HasForeignKey(v => v.ObjectId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
     }
