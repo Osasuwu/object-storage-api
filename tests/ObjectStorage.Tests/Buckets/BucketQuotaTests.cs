@@ -78,6 +78,32 @@ public class BucketQuotaTests
         Assert.Equal([("other", 7000L), ("photos", 123L)], all.Select(b => (b.Name, b.UsedBytes)));
     }
 
+    [Fact]
+    public async Task Quota_below_the_used_space_is_a_conflict_and_changes_nothing()
+    {
+        var bucket = await _service.CreateAsync(new CreateBucketRequest("photos", QuotaBytes: 1000), Ct);
+        SeedObject(bucket.Id, "a.jpg", 100, 20);
+
+        var error = await Assert.ThrowsAsync<ConflictException>(
+            () => _service.UpdateAsync(bucket.Id, new UpdateBucketRequest("renamed", QuotaBytes: 119), Ct));
+
+        Assert.Equal("Quota of 119 bytes is below the 120 bytes bucket 'photos' already uses.", error.Detail);
+        Assert.Equal([("quotaBytes", 119L), ("usedBytes", 120L)], error.Extensions.Select(e => (e.Key, (long)e.Value!)));
+        var stored = _buckets.Items.Single();
+        Assert.Equal(("photos", 1000L), (stored.Name, stored.QuotaBytes));
+    }
+
+    [Fact]
+    public async Task Quota_equal_to_the_used_space_is_accepted()
+    {
+        var bucket = await _service.CreateAsync(new CreateBucketRequest("photos"), Ct);
+        SeedObject(bucket.Id, "a.jpg", 100, 20);
+
+        var updated = await _service.UpdateAsync(bucket.Id, new UpdateBucketRequest("photos", QuotaBytes: 120), Ct);
+
+        Assert.Equal((120L, 120L), (updated.QuotaBytes, updated.UsedBytes));
+    }
+
     private void SeedObject(Guid bucketId, string key, params long[] versionSizes)
     {
         var stored = new StoredObject { Id = Guid.NewGuid(), BucketId = bucketId, Key = key, CreatedAt = T0 };

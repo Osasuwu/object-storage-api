@@ -56,6 +56,12 @@ public class BucketService(
         var bucket = await GetExistingAsync(id, cancellationToken);
         await EnsureNameAvailableAsync(request.Name, excludeId: id, cancellationToken);
         var used = await objects.GetUsedBytesAsync(id, cancellationToken);
+        if (request.QuotaBytes is { } quota && quota < used)
+        {
+            throw new ConflictException(
+                $"Quota of {quota} bytes is below the {used} bytes bucket '{bucket.Name}' already uses.",
+                new Dictionary<string, object?> { ["quotaBytes"] = quota, ["usedBytes"] = used });
+        }
 
         bucket.Name = request.Name;
         bucket.QuotaBytes = request.QuotaBytes;
