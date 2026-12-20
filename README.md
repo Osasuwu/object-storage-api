@@ -3,10 +3,36 @@
 Учебное объектное хранилище на ASP.NET Core (.NET 10): бакеты и объекты в них. Метаданные
 хранятся в PostgreSQL, содержимое файлов — на диске.
 
+Возможности:
+
+- [бакеты](#бакеты) — создание, список, переименование, удаление (непустой — только с `?force=true`);
+- [объекты](#объекты) — загрузка файла под ключом, список, скачивание, удаление;
+- [версии](#версии) — повторная загрузка под тем же ключом добавляет версию, любую можно
+  скачать или удалить;
+- [квоты](#квоты) — лимит места на бакет, загрузка сверх него отклоняется до записи файла;
+- ошибки в формате [ProblemDetails](#ошибки), документация в Swagger UI.
+
 ## Требования
 
-- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
+- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) — `dotnet --version` от `10.0`
 - [Docker](https://www.docker.com/) с Docker Compose (для PostgreSQL)
+- git и curl для примеров (в Windows 10+ `curl.exe` уже есть)
+- свободные порты `5432` (PostgreSQL) и `5080` (API)
+
+Инструмент миграций `dotnet-ef` ставить глобально не нужно: он закреплён в
+`dotnet-tools.json` и ставится командой `dotnet tool restore`.
+
+## Быстрый старт
+
+```bash
+git clone https://github.com/Osasuwu/object-storage-api.git
+cd object-storage-api
+docker compose up -d --wait
+dotnet run --project src/ObjectStorage.Api
+```
+
+Откройте <http://localhost:5080/swagger>. В Development миграции применяются при старте сами,
+отдельный шаг не нужен. Подробности каждого шага — ниже.
 
 ## Структура
 
@@ -25,10 +51,10 @@ tests/ObjectStorage.Tests        модульные тесты сервисов 
 ### 1. База данных
 
 ```bash
-docker compose up -d
+docker compose up -d --wait
 ```
 
-Поднимается PostgreSQL 17 на `localhost:5432`: база, пользователь и пароль — `objectstorage`.
+`--wait` дожидается, пока база пройдёт healthcheck. Поднимается PostgreSQL 17 на `localhost:5432`: база, пользователь и пароль — `objectstorage`.
 Это пароль только для локальной разработки. Порт и пароль меняются переменными
 `POSTGRES_PORT` и `POSTGRES_PASSWORD`.
 
@@ -54,6 +80,7 @@ export ConnectionStrings__Default="Host=...;Port=5432;Database=...;Username=...;
 
 ```bash
 dotnet tool restore
+dotnet build    # на свежем клоне: ef нужны восстановленные пакеты
 dotnet ef database update --project src/ObjectStorage.Repositories --startup-project src/ObjectStorage.Api
 ```
 
