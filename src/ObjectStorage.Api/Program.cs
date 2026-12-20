@@ -15,6 +15,10 @@ if (string.IsNullOrWhiteSpace(connectionString))
 }
 
 builder.Services.AddRepositories(connectionString);
+
+// Object content folder; a relative path is resolved against the content root.
+var storageRoot = Path.Combine(builder.Environment.ContentRootPath, builder.Configuration["Storage:RootPath"] ?? "data");
+builder.Services.AddLocalFileStorage(storageRoot);
 builder.Services.AddObjectStorageServices();
 
 builder.Services.AddProblemDetails(options =>

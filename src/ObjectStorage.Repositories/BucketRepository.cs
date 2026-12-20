@@ -1,5 +1,4 @@
 using Microsoft.EntityFrameworkCore;
-using Npgsql;
 using ObjectStorage.Repositories.Entities;
 
 namespace ObjectStorage.Repositories;
@@ -18,26 +17,16 @@ public class BucketRepository(ObjectStorageDbContext db) : IBucketRepository
     public async Task AddAsync(Bucket bucket, CancellationToken cancellationToken)
     {
         db.Buckets.Add(bucket);
-        await SaveAsync(cancellationToken);
+        await db.SaveChangesTranslatingDuplicatesAsync(cancellationToken);
     }
 
-    public Task UpdateAsync(Bucket bucket, CancellationToken cancellationToken) => SaveAsync(cancellationToken);
+    public Task UpdateAsync(Bucket bucket, CancellationToken cancellationToken) =>
+        db.SaveChangesTranslatingDuplicatesAsync(cancellationToken);
 
+    /// <summary>Deletes the bucket; its objects' metadata goes with it (FK ON DELETE CASCADE).</summary>
     public async Task DeleteAsync(Bucket bucket, CancellationToken cancellationToken)
     {
         db.Buckets.Remove(bucket);
         await db.SaveChangesAsync(cancellationToken);
-    }
-
-    private async Task SaveAsync(CancellationToken cancellationToken)
-    {
-        try
-        {
-            await db.SaveChangesAsync(cancellationToken);
-        }
-        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
-        {
-            throw new DuplicateKeyException("A unique constraint was violated.", ex);
-        }
     }
 }

@@ -1,10 +1,15 @@
 using ObjectStorage.Repositories;
 using ObjectStorage.Repositories.Entities;
+using ObjectStorage.Repositories.Files;
 using ObjectStorage.Services.Errors;
 
 namespace ObjectStorage.Services.Buckets;
 
-public class BucketService(IBucketRepository buckets, TimeProvider clock) : IBucketService
+public class BucketService(
+    IBucketRepository buckets,
+    IObjectRepository objects,
+    IFileStorage files,
+    TimeProvider clock) : IBucketService
 {
     private const string NameField = "name";
 
@@ -56,10 +61,19 @@ public class BucketService(IBucketRepository buckets, TimeProvider clock) : IBuc
         return ToResponse(bucket);
     }
 
-    public async Task DeleteAsync(Guid id, CancellationToken cancellationToken)
+    public async Task DeleteAsync(Guid id, bool force, CancellationToken cancellationToken)
     {
         var bucket = await GetExistingAsync(id, cancellationToken);
+
+        if (!force && await objects.AnyInBucketAsync(id, cancellationToken))
+        {
+            throw new ConflictException(
+                $"Bucket '{bucket.Name}' is not empty. Delete its objects first or repeat with ?force=true.");
+        }
+
+        // Object rows go with the bucket through the FK cascade; then the bucket's files.
         await buckets.DeleteAsync(bucket, cancellationToken);
+        await files.DeleteBucketAsync(id, cancellationToken);
     }
 
     private async Task<Bucket> GetExistingAsync(Guid id, CancellationToken cancellationToken) =>

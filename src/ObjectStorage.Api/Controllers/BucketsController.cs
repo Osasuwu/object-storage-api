@@ -50,14 +50,19 @@ public class BucketsController(IBucketService buckets) : ControllerBase
         buckets.UpdateAsync(id, request, cancellationToken);
 
     /// <summary>Deletes a bucket.</summary>
+    /// <param name="id">Bucket id.</param>
+    /// <param name="force">Also delete the bucket's objects and their files; without it a non-empty bucket is kept.</param>
+    /// <param name="cancellationToken">Request cancellation.</param>
     /// <response code="204">Deleted.</response>
     /// <response code="404">No bucket with this id.</response>
+    /// <response code="409">The bucket has objects and <c>force</c> is not set.</response>
     [HttpDelete("{id:guid}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound, "application/problem+json")]
-    public async Task<IActionResult> Delete(Guid id, CancellationToken cancellationToken)
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict, "application/problem+json")]
+    public async Task<IActionResult> Delete(Guid id, [FromQuery] bool force, CancellationToken cancellationToken)
     {
-        await buckets.DeleteAsync(id, cancellationToken);
+        await buckets.DeleteAsync(id, force, cancellationToken);
         return NoContent();
     }
 }

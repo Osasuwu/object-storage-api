@@ -11,10 +11,12 @@ public class BucketServiceTests
     private static readonly CancellationToken Ct = CancellationToken.None;
 
     private readonly InMemoryBucketRepository _repository = new();
+    private readonly InMemoryObjectRepository _objects = new();
+    private readonly InMemoryFileStorage _files = new();
     private readonly FixedTimeProvider _clock = new(T0);
     private readonly BucketService _service;
 
-    public BucketServiceTests() => _service = new BucketService(_repository, _clock);
+    public BucketServiceTests() => _service = new BucketService(_repository, _objects, _files, _clock);
 
     [Fact]
     public async Task Create_with_valid_name_stores_bucket_and_returns_it()
@@ -137,15 +139,42 @@ public class BucketServiceTests
         var keep = Seed("keep");
         var bucket = Seed("photos");
 
-        await _service.DeleteAsync(bucket.Id, Ct);
+        await _service.DeleteAsync(bucket.Id, force: false, Ct);
 
         Assert.Equal([keep.Id], _repository.Items.Select(b => b.Id));
     }
 
     [Fact]
+    public async Task Delete_non_empty_bucket_without_force_throws_conflict_and_keeps_everything()
+    {
+        var bucket = Seed("photos");
+        var file = await _files.SaveAsync(bucket.Id, new MemoryStream([1, 2, 3]), Ct);
+        _objects.Items.Add(new StoredObject { Id = Guid.NewGuid(), BucketId = bucket.Id, Key = "a.jpg", StoragePath = file.Path });
+
+        var error = await Assert.ThrowsAsync<ConflictException>(() => _service.DeleteAsync(bucket.Id, force: false, Ct));
+
+        Assert.Equal("Bucket 'photos' is not empty. Delete its objects first or repeat with ?force=true.", error.Detail);
+        Assert.Single(_repository.Items);
+        Assert.True(_files.Files.ContainsKey(file.Path));
+    }
+
+    [Fact]
+    public async Task Delete_non_empty_bucket_with_force_removes_bucket_and_its_files()
+    {
+        var bucket = Seed("photos");
+        var file = await _files.SaveAsync(bucket.Id, new MemoryStream([1, 2, 3]), Ct);
+        _objects.Items.Add(new StoredObject { Id = Guid.NewGuid(), BucketId = bucket.Id, Key = "a.jpg", StoragePath = file.Path });
+
+        await _service.DeleteAsync(bucket.Id, force: true, Ct);
+
+        Assert.Empty(_repository.Items);
+        Assert.Empty(_files.Files);
+    }
+
+    [Fact]
     public async Task Delete_missing_bucket_throws_not_found()
     {
-        await Assert.ThrowsAsync<NotFoundException>(() => _service.DeleteAsync(Guid.NewGuid(), Ct));
+        await Assert.ThrowsAsync<NotFoundException>(() => _service.DeleteAsync(Guid.NewGuid(), force: false, Ct));
     }
 
     private const string BadCharacters =
