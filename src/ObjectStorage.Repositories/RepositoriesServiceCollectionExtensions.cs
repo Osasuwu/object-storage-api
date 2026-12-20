@@ -9,6 +9,7 @@ public static class RepositoriesServiceCollectionExtensions
     {
         services.AddDbContext<ObjectStorageDbContext>(options => options.UseNpgsql(connectionString));
         services.AddScoped<IBucketRepository, BucketRepository>();
+        services.AddScoped<IObjectRepository, ObjectRepository>();
         return services;
     }
 }
