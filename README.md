@@ -171,6 +171,48 @@ dotnet test
 | 409 | удаление непустого бакета без `?force=true`; загрузка сверх квоты; квота ниже занятого места; одновременная загрузка одного ключа |
 | 500 | непредвиденная ошибка |
 
+## Демо: CRUD и ошибки
+
+Готовая последовательность для bash (на Windows — Git Bash) при запущенном API. Команды идут
+по порядку: следующие берут `id` бакета из заголовка `Location` первой.
+
+```bash
+API=http://localhost:5080/api
+
+# 1. создать бакет → 201 Created + Location
+curl -si -X POST $API/buckets -H "Content-Type: application/json" \
+  -d '{"name":"demo"}' | tee create.txt
+ID=$(sed -nE 's#^Location: .*/buckets/([^[:space:]]+).*#\1#ip' create.txt)
+
+# 2. прочитать → 200 OK
+curl -i $API/buckets/$ID
+
+# 3. изменить: новое имя и квота 1 МБ → 200 OK
+curl -i -X PUT $API/buckets/$ID -H "Content-Type: application/json" \
+  -d '{"name":"demo-renamed","quotaBytes":1048576}'
+
+# 4. загрузить объект в бакет → 201 Created; список объектов → 200 OK
+printf 'hello' > hello.txt
+curl -i -X PUT $API/buckets/$ID/objects/hello.txt -F "file=@hello.txt"
+curl -i $API/buckets/$ID/objects
+
+# 5. 400 Bad Request: невалидное имя, ProblemDetails с полем errors.name
+curl -i -X POST $API/buckets -H "Content-Type: application/json" -d '{"name":"Bad_Name"}'
+
+# 6. 404 Not Found: такого бакета нет
+curl -i $API/buckets/00000000-0000-0000-0000-000000000000
+
+# 7. удалить: без force → 409 (бакет не пуст), с force → 204 No Content
+curl -i -X DELETE $API/buckets/$ID
+curl -i -X DELETE "$API/buckets/$ID?force=true"
+
+# 8. бакет удалён → 404
+curl -i $API/buckets/$ID
+rm -f create.txt hello.txt
+```
+
+То же можно показать в Swagger UI: `http://localhost:5080/swagger`.
+
 ## Бакеты
 
 Имя бакета: от 3 до 63 символов, строчные латинские буквы, цифры и дефис, начинается и
