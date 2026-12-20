@@ -39,6 +39,10 @@ namespace ObjectStorage.Repositories.Migrations
                         .HasColumnType("character varying(63)")
                         .HasColumnName("name");
 
+                    b.Property<long?>("QuotaBytes")
+                        .HasColumnType("bigint")
+                        .HasColumnName("quota_bytes");
+
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("updated_at");
@@ -48,7 +52,10 @@ namespace ObjectStorage.Repositories.Migrations
                     b.HasIndex("Name")
                         .IsUnique();
 
-                    b.ToTable("buckets", (string)null);
+                    b.ToTable("buckets", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_buckets_quota_bytes_non_negative", "quota_bytes >= 0");
+                        });
                 });
 
             modelBuilder.Entity("ObjectStorage.Repositories.Entities.ObjectVersion", b =>

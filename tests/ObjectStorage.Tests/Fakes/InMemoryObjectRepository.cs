@@ -21,6 +21,14 @@ public class InMemoryObjectRepository : IObjectRepository
     public Task<bool> AnyInBucketAsync(Guid bucketId, CancellationToken cancellationToken) =>
         Task.FromResult(Items.Any(o => o.BucketId == bucketId));
 
+    public Task<long> GetUsedBytesAsync(Guid bucketId, CancellationToken cancellationToken) =>
+        Task.FromResult(Items.Where(o => o.BucketId == bucketId).SelectMany(o => o.Versions).Sum(v => v.Size));
+
+    public Task<IReadOnlyDictionary<Guid, long>> GetUsedBytesByBucketAsync(CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyDictionary<Guid, long>>(Items
+            .GroupBy(o => o.BucketId)
+            .ToDictionary(g => g.Key, g => g.SelectMany(o => o.Versions).Sum(v => v.Size)));
+
     public Task AddAsync(StoredObject storedObject, CancellationToken cancellationToken)
     {
         ThrowIfFailureRequested();
