@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/ObjectStorage.Api/ObjectStorage.Api.csproj" />
+    <Project Path="src/ObjectStorage.Repositories/ObjectStorage.Repositories.csproj" />
+    <Project Path="src/ObjectStorage.Services/ObjectStorage.Services.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/ObjectStorage.Tests/ObjectStorage.Tests.csproj" />
+  </Folder>
+</Solution>
